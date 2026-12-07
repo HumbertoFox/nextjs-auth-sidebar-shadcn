@@ -116,7 +116,7 @@ export async function updateSession() {
 
         const newToken = await new SignJWT({
             userId: payload.userId,
-            role: payload.role,
+            role: user.role,
             passwordChangedAt: tokenPasswordChangedAt,
             iat: payload.iat
         })
@@ -135,6 +135,6 @@ export async function updateSession() {
     };
     return {
         userId: payload.userId,
-        role: payload.role as UserRole
+        role: user.role as UserRole
     };
 }
