@@ -10,10 +10,10 @@ import { FormStateUserUpdate, updateUserSchema } from '@/_lib/definitions';
 import { userRepository } from '@/_lib/userrepositorys';
 import { verificationTokenRepository } from '@/_lib/verificationtokenrepositorys';
 import { regenerateCsrfToken, validateCsrfToken } from '@/_lib/csrf';
-import { MAX_FILE_SIZE, MIME_TO_EXT } from '@/_types';
 import { getTransactionClient } from '@/_lib/db';
 import { hashToken } from '@/_lib/tokenutils';
 import { sendCreatedEmailAccountVerification } from '@/_lib/mail';
+import { AVATAR_CONTENT_TYPE, AVATAR_EXTENSION, processAvatar } from '@/_lib/avatar';
 
 export async function updateUser(_: FormStateUserUpdate, formData: FormData): Promise<FormStateUserUpdate> {
     const sessionUser = await getUser();
@@ -34,12 +34,15 @@ export async function updateUser(_: FormStateUserUpdate, formData: FormData): Pr
 
     const { name, email } = validatedFields.data;
 
+    let avatarBuffer: Buffer | null = null;
+
     if (file && file.size > 0) {
-        if (!(file.type in MIME_TO_EXT)) return { errors: { avatar: ['Only JPEG, PNG, and WebP formats are allowed.'] } };
-        if (file.size > MAX_FILE_SIZE) return { errors: { avatar: ['The image cannot exceed 512 KB.'] } };
+        const avatar = await processAvatar(file);
+        if (!avatar.ok) return { errors: { avatar: [avatar.error] } };
+        avatarBuffer = avatar.buffer;
     }
 
-    const hasAvatarChange = !!(file && file.size > 0);
+    const hasAvatarChange = avatarBuffer !== null;
     const client = await getTransactionClient();
     let emailChanged = false;
 
@@ -107,11 +110,11 @@ export async function updateUser(_: FormStateUserUpdate, formData: FormData): Pr
         client.release();
     }
 
-    if (hasAvatarChange && file) {
+    if (avatarBuffer) {
         try {
-            const extension = MIME_TO_EXT[file.type];
-            const blob = await put(`avatars/${sessionUser.id}-${crypto.randomUUID()}.${extension}`, file, {
+            const blob = await put(`avatars/${sessionUser.id}-${crypto.randomUUID()}.${AVATAR_EXTENSION}`, avatarBuffer, {
                 access: 'public',
+                contentType: AVATAR_CONTENT_TYPE,
             });
 
             await userRepository.updateAvatar(sessionUser.id, blob.url);

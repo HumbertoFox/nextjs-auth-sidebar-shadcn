@@ -137,6 +137,19 @@ export const userRepository = {
     },
 
     // -------------------------------------------------------------------------
+    // Bloqueia todos os ADMINs ativos (para evitar que sejam deletados durante uma operação crítica)
+    // -------------------------------------------------------------------------
+    async lockActiveAdmins(client: QueryExecutor): Promise<number> {
+        const r = await client.query(`
+        SELECT id FROM users
+        WHERE role = 'ADMIN' AND deleted_at IS NULL
+        ORDER BY id
+        FOR UPDATE
+    `);
+        return r.rowCount ?? 0;
+    },
+
+    // -------------------------------------------------------------------------
     // Busca por ID na view pública
     // -------------------------------------------------------------------------
     async findById(id: string, client?: QueryExecutor) {

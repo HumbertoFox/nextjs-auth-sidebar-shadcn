@@ -6,15 +6,15 @@ import { createSession } from '@/_lib/session';
 import crypto from 'crypto';
 import * as bcrypt from 'bcrypt-ts';
 import z from 'zod';
-import sharp from 'sharp';
 import { userRepository } from '@/_lib/userrepositorys';
 import { regenerateCsrfToken, validateCsrfToken } from '@/_lib/csrf';
-import { MAX_DIMENSION, MAX_FILE_SIZE, MIME_TO_EXT, UserRole } from '@/_types';
+import { UserRole } from '@/_types';
 import { redirect } from 'next/navigation';
 import { getTransactionClient } from '@/_lib/db';
 import { verificationTokenRepository } from '@/_lib/verificationtokenrepositorys';
 import { hashToken } from '@/_lib/tokenutils';
 import { sendCreatedEmailAccountVerification } from '@/_lib/mail';
+import { AVATAR_CONTENT_TYPE, AVATAR_EXTENSION, processAvatar } from '@/_lib/avatar';
 
 export async function createAdmin(_: FormStateCreateAdmin, formData: FormData): Promise<FormStateCreateAdmin> {
     const csrfToken = formData.get('csrfToken') as string;
@@ -35,18 +35,12 @@ export async function createAdmin(_: FormStateCreateAdmin, formData: FormData): 
 
     const { name, email, password } = validatedFields.data;
 
-    if (file && file.size > 0) {
-        if (!(file.type in MIME_TO_EXT)) return { errors: { avatar: ['Only JPEG, PNG, or WebP formats are allowed.'] } };
-        if (file.size > MAX_FILE_SIZE) return { errors: { avatar: ['The image cannot exceed 512 KB.'] } };
+    let avatarBuffer: Buffer | null = null;
 
-        try {
-            const buffer = Buffer.from(await file.arrayBuffer());
-            const metadata = await sharp(buffer).metadata();
-            const { width, height } = metadata;
-            if (!width || !height || width > MAX_DIMENSION || height > MAX_DIMENSION) return { errors: { avatar: [`The image cannot exceed 512x512px. (current: ${width}x${height})`] } };
-        } catch {
-            return { errors: { avatar: ['Failed to read the image.'] } };
-        }
+    if (file && file.size > 0) {
+        const avatar = await processAvatar(file);
+        if (!avatar.ok) return { errors: { avatar: [avatar.error] } };
+        avatarBuffer = avatar.buffer;
     }
 
     const client = await getTransactionClient();
@@ -103,11 +97,11 @@ export async function createAdmin(_: FormStateCreateAdmin, formData: FormData): 
         client.release();
     }
 
-    if (file && file.size > 0) {
+    if (avatarBuffer) {
         try {
-            const extension = MIME_TO_EXT[file.type];
-            const blob = await put(`avatars/${user.id}-${crypto.randomUUID()}.${extension}`, file, {
+            const blob = await put(`avatars/${user.id}-${crypto.randomUUID()}.${AVATAR_EXTENSION}`, avatarBuffer, {
                 access: 'public',
+                contentType: AVATAR_CONTENT_TYPE,
             });
 
             await userRepository.updateAvatar(user.id, blob.url);

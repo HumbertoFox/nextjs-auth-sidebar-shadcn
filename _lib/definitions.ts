@@ -38,7 +38,7 @@ export function getSignUpUpdateSchema(formData: FormData) {
             .toLowerCase()
             .max(254, 'Email must be at most 254 characters long.'),
         password: isEdit
-            ? z.string().max(72, 'The password must be at most 72 characters long.').optional()
+            ? z.union([z.literal(''), passwordSchema]).optional()
             : passwordSchema,
         password_confirmation: isEdit
             ? z.string().max(72, 'The password must be at most 72 characters long.').optional()

@@ -4,7 +4,6 @@ import { del, put } from '@vercel/blob';
 import crypto from 'crypto';
 import * as bcrypt from 'bcrypt-ts';
 import z from 'zod';
-import sharp from 'sharp';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { FormStateCreateUpdateAdminUser, getSignUpUpdateSchema } from '@/_lib/definitions';
@@ -12,10 +11,11 @@ import { userRepository } from '@/_lib/userrepositorys';
 import { verificationTokenRepository } from '@/_lib/verificationtokenrepositorys';
 import { getUser } from '@/_lib/dal';
 import { regenerateCsrfToken, validateCsrfToken } from '@/_lib/csrf';
-import { MAX_DIMENSION, MAX_FILE_SIZE, MIME_TO_EXT, UserRole } from '@/_types';
+import { UserRole } from '@/_types';
 import { getTransactionClient } from '@/_lib/db';
 import { hashToken } from '@/_lib/tokenutils';
 import { sendCreatedEmailAccountVerification } from '@/_lib/mail';
+import { AVATAR_CONTENT_TYPE, AVATAR_EXTENSION, processAvatar } from '@/_lib/avatar';
 
 export async function createUpdateAdminUser(_: FormStateCreateUpdateAdminUser, formData: FormData): Promise<FormStateCreateUpdateAdminUser> {
     const sessionUser = await getUser();
@@ -36,7 +36,10 @@ export async function createUpdateAdminUser(_: FormStateCreateUpdateAdminUser, f
         password_confirmation: formData.get('password_confirmation') as string,
     });
 
-    const id = formData.get('id') as string | undefined;
+    const rawId = formData.get('id');
+    const id = rawId ? z.uuid().safeParse(rawId).data : undefined;
+    if (rawId && !id) return { warning: 'Invalid user.' };
+
     const file = formData.get('file') as File | null;
 
     function revalidatePaths(role: string) {
@@ -55,31 +58,25 @@ export async function createUpdateAdminUser(_: FormStateCreateUpdateAdminUser, f
 
     const { name, email, password, role } = validatedFields.data;
 
-    if (file && file.size > 0) {
-        if (!(file.type in MIME_TO_EXT)) return { errors: { avatar: ['Only JPEG, PNG, and WebP formats are allowed.'] } };
-        if (file.size > MAX_FILE_SIZE) return { errors: { avatar: ['The image size cannot exceed 512 KB.'] } };
+    let avatarBuffer: Buffer | null = null;
 
-        try {
-            const buffer = Buffer.from(await file.arrayBuffer());
-            const metadata = await sharp(buffer).metadata();
-            const { width, height } = metadata;
-            if (!width || !height || width > MAX_DIMENSION || height > MAX_DIMENSION) {
-                return { errors: { avatar: [`The image dimensions cannot exceed 512x512px. (current: ${width}x${height})`] } };
-            }
-        } catch {
-            return { errors: { avatar: ['Unable to read the image file.'] } };
-        }
+    if (file && file.size > 0) {
+        const avatar = await processAvatar(file);
+        if (!avatar.ok) return { errors: { avatar: [avatar.error] } };
+        avatarBuffer = avatar.buffer;
     }
 
     const client = await getTransactionClient();
     let resultUser: { id: string; role: UserRole };
     let redirectPath: string;
-    const hasAvatarChange = !!(file && file.size > 0);
+    const hasAvatarChange = avatarBuffer !== null;
 
     try {
         await client.query('BEGIN');
 
         if (id) {
+            const activeAdmins = await userRepository.lockActiveAdmins(client);
+
             const userInDb = await userRepository.findActiveById(id, client);
             if (!userInDb) {
                 await client.query('ROLLBACK');
@@ -92,10 +89,9 @@ export async function createUpdateAdminUser(_: FormStateCreateUpdateAdminUser, f
                 return { errors: { email: ['This email address is already in use.'] } };
             }
 
-            const activeAdmins = await userRepository.countActiveAdmins();
-            if (userInDb.role === 'ADMIN' && activeAdmins <= 1) {
+            if (userInDb.role === 'ADMIN' && role !== 'ADMIN' && activeAdmins <= 1) {
                 await client.query('ROLLBACK');
-                return { warning: 'Cannot delete the last active admin.' };
+                return { warning: 'Cannot demote the last active admin.' };
             }
 
             const emailChanged = userInDb.email !== email;
@@ -211,7 +207,7 @@ export async function createUpdateAdminUser(_: FormStateCreateUpdateAdminUser, f
         client.release();
     }
 
-    if (hasAvatarChange && file) {
+    if (avatarBuffer) {
         try {
             let previousAvatar: string | null = null;
             if (id) {
@@ -219,9 +215,9 @@ export async function createUpdateAdminUser(_: FormStateCreateUpdateAdminUser, f
                 previousAvatar = current?.avatar ?? null;
             }
 
-            const extension = MIME_TO_EXT[file.type];
-            const blob = await put(`avatars/${resultUser.id}-${crypto.randomUUID()}.${extension}`, file, {
+            const blob = await put(`avatars/${resultUser.id}-${crypto.randomUUID()}.${AVATAR_EXTENSION}`, avatarBuffer, {
                 access: 'public',
+                contentType: AVATAR_CONTENT_TYPE,
             });
 
             await userRepository.updateAvatar(resultUser.id, blob.url);
