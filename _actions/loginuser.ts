@@ -8,6 +8,7 @@ import { userRepository } from '@/_lib/userrepositorys';
 import { regenerateCsrfToken, validateCsrfToken } from '@/_lib/csrf';
 import { headers } from 'next/headers';
 import { checkLoginRateLimit, resetLoginRateLimit } from '@/_lib/ratelimit';
+import { getClientIp } from '@/_lib/clientip';
 
 export async function loginUser(_: FormStateLoginUser, formData: FormData): Promise<FormStateLoginUser> {
     const csrfToken = formData.get('csrfToken') as string;
@@ -23,9 +24,7 @@ export async function loginUser(_: FormStateLoginUser, formData: FormData): Prom
 
     const { email, password } = validatedFields.data;
 
-    const requestHeaders = await headers();
-    const forwarded = requestHeaders.get('x-forwarded-for');
-    const ip = forwarded ? forwarded.split(',')[0].trim() : (requestHeaders.get('x-real-ip') ?? 'unknown');
+    const ip = await getClientIp();
 
     const rateLimit = await checkLoginRateLimit(ip, email);
 

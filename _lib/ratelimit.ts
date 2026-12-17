@@ -55,7 +55,22 @@ export async function resetLoginRateLimit(ip: string, email: string): Promise<vo
     await Promise.all(keys.map(key => rateLimitRepository.deleteByKey(key)));
 }
 
-// 3 tentativas em 15 minutos
-export async function checkForgotPasswordRateLimit(email: string): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+// 10 pedidos por hora por IP + 3 por 15 min por e-mail.
+// IP desconhecido não é ignorado (senão bastaria remover o header para burlar):
+// usa um balde compartilhado com limite maior.
+export async function checkForgotPasswordRateLimit(ip: string, email: string): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+    // 1º o IP: se estiver bloqueado, nem incrementa o contador do e-mail.
+    // Assim, um IP bloqueado não consegue gastar as tentativas de um e-mail de terceiros.
+    const byIp = await check(`forgot:ip:${ip}`, ip === 'unknown' ? 50 : 10, 60 * 60_000);
+    if (!byIp.allowed) return { allowed: false, retryAfterSeconds: byIp.retryAfterSeconds };
+
     return check(`forgot:email:${email.toLowerCase()}`, 3, 15 * 60_000);
+}
+
+// 5 cadastros por hora por IP.
+// Diferente do login, IP desconhecido NÃO é ignorado: se fosse, bastaria
+// remover o header para burlar o limite. Usa um balde compartilhado, com limite maior.
+export async function checkRegisterRateLimit(ip: string): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+    const isUnknown = ip === 'unknown';
+    return check(`register:ip:${ip}`, isUnknown ? 30 : 5, 60 * 60_000);
 }

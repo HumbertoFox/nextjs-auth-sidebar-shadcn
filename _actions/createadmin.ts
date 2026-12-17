@@ -15,6 +15,8 @@ import { verificationTokenRepository } from '@/_lib/verificationtokenrepositorys
 import { hashToken } from '@/_lib/tokenutils';
 import { sendCreatedEmailAccountVerification } from '@/_lib/mail';
 import { AVATAR_CONTENT_TYPE, AVATAR_EXTENSION, processAvatar } from '@/_lib/avatar';
+import { getClientIp } from '@/_lib/clientip';
+import { checkRegisterRateLimit } from '@/_lib/ratelimit';
 
 export async function createAdmin(_: FormStateCreateAdmin, formData: FormData): Promise<FormStateCreateAdmin> {
     const csrfToken = formData.get('csrfToken') as string;
@@ -34,6 +36,14 @@ export async function createAdmin(_: FormStateCreateAdmin, formData: FormData): 
     if (!validatedFields.success) return { errors: z.flattenError(validatedFields.error).fieldErrors };
 
     const { name, email, password } = validatedFields.data;
+
+    const ip = await getClientIp();
+    const rateLimit = await checkRegisterRateLimit(ip);
+
+    if (!rateLimit.allowed) {
+        const mins = Math.ceil(rateLimit.retryAfterSeconds / 60);
+        return { warning: `Too many registration attempts. Please try again in ${mins} minute${mins !== 1 ? 's' : ''}.` };
+    }
 
     let avatarBuffer: Buffer | null = null;
 

@@ -10,6 +10,7 @@ import { regenerateCsrfToken, validateCsrfToken } from '@/_lib/csrf';
 import { hashToken } from '@/_lib/tokenutils';
 import { checkForgotPasswordRateLimit } from '@/_lib/ratelimit';
 import { getTransactionClient } from '@/_lib/db';
+import { getClientIp } from '@/_lib/clientip';
 
 export async function forgotPassword(_: FormStatePasswordForgot, formData: FormData): Promise<FormStatePasswordForgot> {
     const csrfToken = formData.get('csrfToken') as string;
@@ -22,7 +23,8 @@ export async function forgotPassword(_: FormStatePasswordForgot, formData: FormD
 
     const { email } = validatedFields.data;
 
-    const rateLimit = await checkForgotPasswordRateLimit(email);
+    const ip = await getClientIp();
+    const rateLimit = await checkForgotPasswordRateLimit(ip, email);
     if (!rateLimit.allowed) {
         const secs = rateLimit.retryAfterSeconds;
         const timeLabel = secs < 60 ? `${secs} second${secs !== 1 ? 's' : ''}` : `${Math.ceil(secs / 60)} minute${Math.ceil(secs / 60) !== 1 ? 's' : ''}`;
