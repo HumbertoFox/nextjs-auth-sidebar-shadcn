@@ -3,12 +3,12 @@ import path from 'path';
 import crypto from 'crypto';
 import pkg from 'pg';
 import 'dotenv/config';
-import { rawPool } from '../_lib/db.ts';
+import { rawPool, backendRoleName } from '../_lib/db.ts';
 
 const { Pool } = pkg;
 
 const dbName = new URL(process.env.DATABASE_URL!).pathname.slice(1);
-const roleName = `${dbName}_backend_role`;
+const roleName = backendRoleName;
 
 async function ensureDatabase() {
     const url = new URL(process.env.DATABASE_URL!);

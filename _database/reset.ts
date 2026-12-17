@@ -2,12 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import pkg from 'pg';
 import 'dotenv/config';
-import { rawPool } from '../_lib/db.ts';
+import { rawPool, backendRoleName } from '../_lib/db.ts';
 
 const { Pool } = pkg;
 
-const dbName = new URL(process.env.DATABASE_URL!).pathname.slice(1);
-const roleName = `${dbName}_backend_role`;
+const roleName = backendRoleName;
 
 async function dropRoleFromAllDatabases() {
     const url = new URL(process.env.DATABASE_URL!);
@@ -77,32 +76,70 @@ async function dropRoleFromAllDatabases() {
     }
 }
 
-async function resetDatabase() {
+async function dropDatabase() {
+    const url = new URL(process.env.DATABASE_URL!);
+    const dbName = decodeURIComponent(url.pathname.slice(1)); // já validado pelo db.ts
+
+    await rawPool.end(); // DROP DATABASE falha com conexões abertas
+
+    const adminPool = new Pool({
+        host: url.hostname,
+        port: Number(url.port) || 5432,
+        user: url.username,
+        password: url.password,
+        database: 'postgres',
+        ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: true } : false,
+    });
+
     try {
-        console.log('⚠️  Starting database reset...');
+        await adminPool.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
+        console.log(`↷ Database "${dbName}" dropped.`);
+    } finally {
+        await adminPool.end();
+    }
+}
 
-        const resetFile = path.join(
-            process.cwd(),
-            '_database',
-            'migrations',
-            '000_reset.sql'
-        );
+async function resetDatabase() {
+    // Trava de segurança: reset/drop só rodam no ambiente local, com opt-in explícito.
+    // ALLOW_DB_RESET=true deve existir apenas no .env local — nunca nas variáveis de produção (Vercel etc.).
+    if (process.env.NODE_ENV === 'production' || process.env.ALLOW_DB_RESET !== 'true') {
+        console.error('❌ Reset/drop blocked. Set ALLOW_DB_RESET=true in your local .env (never in production).');
+        process.exit(1);
+    }
 
-        if (!fs.existsSync(resetFile)) {
-            throw new Error('Reset file 000_reset.sql not found.');
+    const isDrop = process.argv.includes('--drop-database');
+
+    try {
+        const target = new URL(process.env.DATABASE_URL!);
+        console.log(`${isDrop ? '⚠️  Starting database drop' : '⚠️  Starting database reset'} → ${target.hostname}${target.pathname}`);
+
+        if (isDrop) {
+            await dropDatabase();
+        } else {
+            const resetFile = path.join(
+                process.cwd(),
+                '_database',
+                'migrations',
+                '000_reset.sql'
+            );
+
+            if (!fs.existsSync(resetFile)) {
+                throw new Error('Reset file 000_reset.sql not found.');
+            }
+
+            const rawSql = fs.readFileSync(resetFile, 'utf8');
+            const sql = rawSql.replaceAll('__ROLE_NAME__', roleName);
+
+            await rawPool.query(sql);
         }
 
-        const rawSql = fs.readFileSync(resetFile, 'utf8');
-        const sql = rawSql.replaceAll('__ROLE_NAME__', roleName);
-
-        await rawPool.query(sql);
         await dropRoleFromAllDatabases();
 
-        console.log('✅ Database reset successfully.');
+        console.log(isDrop ? '✅ Database dropped successfully.' : '✅ Database reset successfully.');
         process.exit(0);
 
     } catch (err) {
-        console.error('❌ Database reset failed.');
+        console.error(isDrop ? '❌ Database drop failed.' : '❌ Database reset failed.');
         console.error(err instanceof Error ? err.message : err);
         process.exit(1);
     }
